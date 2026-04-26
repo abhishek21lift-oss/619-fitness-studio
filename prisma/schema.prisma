@@ -1,0 +1,264 @@
+// This is your Prisma schema file
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  TRAINER
+  MEMBER
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  MISSED
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INACTIVE
+  PAUSED
+  EXPIRED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PlanType {
+  MONTHLY
+  QUARTERLY
+  BIANNUAL
+  YEARLY
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  password      String
+  name          String
+  phone         String?
+  role          Role      @default(MEMBER)
+  avatar        String?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  memberProfile   MemberProfile?
+  trainerProfile  TrainerProfile?
+  auditLogs       AuditLog[]
+  notifications   Notification[]
+  sentNotifications Notification[] @relation("NotifSender")
+
+  @@index([email])
+  @@index([role])
+}
+
+model TrainerProfile {
+  id              String    @id @default(uuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialization  String?
+  experience      Int       @default(0) // years
+  bio             String?
+  certifications  String[]
+  joiningDate     DateTime  @default(now())
+  isAvailable     Boolean   @default(true)
+
+  // Relations
+  assignedMembers MemberProfile[]
+  classes         ClassSchedule[]
+  attendanceMarked Attendance[]   @relation("MarkedByTrainer")
+  leaveRequests   LeaveRequest[]
+
+  @@index([userId])
+}
+
+model MemberProfile {
+  id              String          @id @default(uuid())
+  userId          String          @unique
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trainerId       String?
+  trainer         TrainerProfile? @relation(fields: [trainerId], references: [id])
+  membershipStatus MembershipStatus @default(ACTIVE)
+  planType        PlanType        @default(MONTHLY)
+  planStartDate   DateTime        @default(now())
+  planEndDate     DateTime
+  weight          Float?
+  height          Float?
+  healthNotes     String?
+  emergencyContact String?
+  batch           String          @default("Morning")
+  joiningDate     DateTime        @default(now())
+
+  // Relations
+  attendance      Attendance[]
+  memberships     Membership[]
+  pauseRequests   PauseRequest[]
+  correctionRequests AttendanceCorrection[]
+
+  @@index([userId])
+  @@index([trainerId])
+  @@index([membershipStatus])
+}
+
+model Membership {
+  id          String          @id @default(uuid())
+  memberId    String
+  member      MemberProfile   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  planType    PlanType
+  startDate   DateTime
+  endDate     DateTime
+  amount      Float
+  isPaid      Boolean         @default(false)
+  paymentRef  String?
+  createdAt   DateTime        @default(now())
+
+  @@index([memberId])
+  @@index([endDate])
+}
+
+model ClassSchedule {
+  id          String    @id @default(uuid())
+  name        String
+  trainerId   String
+  trainer     TrainerProfile @relation(fields: [trainerId], references: [id])
+  batch       String    // "Morning", "Evening", etc.
+  startTime   String    // "06:00"
+  endTime     String    // "07:30"
+  daysOfWeek  Int[]     // 0=Sun,1=Mon,...6=Sat
+  capacity    Int       @default(15)
+  isActive    Boolean   @default(true)
+  color       String    @default("orange")
+  createdAt   DateTime  @default(now())
+
+  // Relations
+  attendance  Attendance[]
+
+  @@index([trainerId])
+}
+
+model Attendance {
+  id          String          @id @default(uuid())
+  memberId    String
+  member      MemberProfile   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  classId     String?
+  class       ClassSchedule?  @relation(fields: [classId], references: [id])
+  markedById  String?
+  markedBy    TrainerProfile? @relation("MarkedByTrainer", fields: [markedById], references: [id])
+  status      AttendanceStatus @default(PRESENT)
+  checkInTime DateTime?
+  checkOutTime DateTime?
+  date        DateTime        @db.Date
+  notes       String?
+  isQRCheckin Boolean         @default(false)
+  latitude    Float?
+  longitude   Float?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  // Relations
+  corrections AttendanceCorrection[]
+
+  @@unique([memberId, date, classId])
+  @@index([memberId])
+  @@index([date])
+  @@index([status])
+}
+
+model AttendanceCorrection {
+  id            String        @id @default(uuid())
+  attendanceId  String
+  attendance    Attendance    @relation(fields: [attendanceId], references: [id])
+  memberId      String
+  member        MemberProfile @relation(fields: [memberId], references: [id])
+  originalStatus AttendanceStatus
+  requestedStatus AttendanceStatus
+  reason        String
+  status        RequestStatus @default(PENDING)
+  reviewedBy    String?
+  reviewNote    String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([memberId])
+  @@index([status])
+}
+
+model LeaveRequest {
+  id          String        @id @default(uuid())
+  trainerId   String
+  trainer     TrainerProfile @relation(fields: [trainerId], references: [id])
+  type        String        // "Annual", "Medical", "Emergency"
+  startDate   DateTime
+  endDate     DateTime
+  reason      String
+  status      RequestStatus @default(PENDING)
+  reviewedBy  String?
+  reviewNote  String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([trainerId])
+  @@index([status])
+}
+
+model PauseRequest {
+  id          String        @id @default(uuid())
+  memberId    String
+  member      MemberProfile @relation(fields: [memberId], references: [id])
+  startDate   DateTime
+  endDate     DateTime
+  reason      String
+  status      RequestStatus @default(PENDING)
+  reviewedBy  String?
+  reviewNote  String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([memberId])
+  @@index([status])
+}
+
+model Notification {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  senderId    String?
+  sender      User?     @relation("NotifSender", fields: [senderId], references: [id])
+  title       String
+  body        String
+  type        String    // "EXPIRY", "LOW_ATTENDANCE", "MISSED", "REQUEST", "GENERAL"
+  isRead      Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+  @@index([isRead])
+}
+
+model AuditLog {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+  action      String
+  entity      String
+  entityId    String?
+  details     Json?
+  ipAddress   String?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
+}
